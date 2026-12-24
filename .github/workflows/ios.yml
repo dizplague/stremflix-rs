@@ -1,0 +1,38 @@
+name: iOS engine
+
+on:
+  push:
+    branches: [main, ios]
+    paths: ["ios/**", "src/**", "Cargo.*", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", "src/**", "Cargo.*", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: macos-15
+    env:
+      # C dependencies (SQLite, AWS-LC) read it too, so every object file targets the same iOS.
+      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+      STREMFLIX_RS_NO_DHT: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p stremflix-ios --locked
+      - run: cargo build -p stremflix-ios --release --locked --target aarch64-apple-ios
+      - name: Package for Xcode
+        run: |
+          xcodebuild -create-xcframework \
+            -library target/aarch64-apple-ios/release/libstremflix_ios.a -headers ios/engine/include \
+            -output StremflixEngine.xcframework
+          ditto -c -k --keepParent StremflixEngine.xcframework StremflixEngine.xcframework.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: StremflixEngine
+          path: StremflixEngine.xcframework.zip

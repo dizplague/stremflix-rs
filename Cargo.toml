@@ -99,4 +99,4 @@ lto = "thin"
 codegen-units = 1
 
 [workspace]
-members = ["test-addon"]
+members = ["test-addon", "ios/engine"]
