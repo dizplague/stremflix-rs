@@ -100,3 +100,8 @@ codegen-units = 1
 
 [workspace]
 members = ["test-addon", "ios/engine"]
+exclude = ["ios/vendor"]
+
+# 0.7.0 with its macOS code enabled on iOS, where it doesn't compile otherwise (src/bind_device.rs).
+[patch.crates-io]
+librqbit-dualstack-sockets = { path = "ios/vendor/librqbit-dualstack-sockets" }
