@@ -28,7 +28,7 @@ src/app/        One file per GUI feature. account decides when the Stremio accou
                 home_page, discover_page, addons_page, library_page, settings_page, player_page, header, navigation, images
 src/widgets.rs  Reusable egui widgets, theme and fonts; no app state or addon types
 test-addon/     Std-only HTTP addon server (lib + bin). The bin can also seed via librqbit.
-ios/engine/     The library (built without the `desktop` feature) as a static library with a C interface, for an iOS app; see ios/README.md
+ios/            iPhone app: engine/ is the library (built without the `desktop` feature) behind a C interface, App/ the SwiftUI app; see ios/README.md
 packaging/windows/  setup.iss, the Inno Setup installer (per user, so src/update.rs can swap files in place), and its test, run by check.yml
 ```
 

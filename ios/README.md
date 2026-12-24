@@ -1,16 +1,28 @@
-# iOS
+# iOS app
 
-`engine/` is the Stremflix-rs library (addons, database, torrents, progress) without the desktop app, as a static library with a C interface: [`stremflix.h`](engine/include/stremflix.h). A call is a method name and JSON parameters, listed in `Request` in [`src/lib.rs`](engine/src/lib.rs); the answer arrives in a callback.
+An iPhone app (iOS 16+) on the Stremflix-rs library: install addons, browse, search, and play their HTTP and torrent streams, with Continue Watching.
+
+- `engine/`: the library without the desktop app (addons, database, torrents, progress), as a static library with a C interface: [`stremflix.h`](engine/include/stremflix.h). A call is a method name and JSON parameters, listed in `Request` in [`src/lib.rs`](engine/src/lib.rs).
+- `App/`: the SwiftUI app. mpv ([MPVKit](https://github.com/mpvkit/MPVKit)) plays the video.
+- `UITests/`: installs the test addon in the simulator and plays its streams.
+- `vendor/`: a dependency patched to compile on iOS.
+
+## Build
+
+The `iOS` workflow builds `Stremflix.ipa` on GitHub, so no Mac is needed. It is unsigned: install it with a sideloading tool such as TrollStore or AltStore.
+
+On a Mac with Xcode 16, Rust and `brew install xcodegen`:
 
 ```sh
-cargo test -p stremflix-ios                                            # any OS, no libmpv needed
-cargo build -p stremflix-ios --release --target aarch64-apple-ios      # needs a Mac with Xcode
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+ios/build-engine.sh
+cd ios && xcodegen && open Stremflix.xcodeproj
 ```
 
-The `iOS engine` workflow builds `StremflixEngine.xcframework` on GitHub, so no Mac is needed.
+`cargo test -p stremflix-ios` tests the engine on any OS.
 
-The app itself (SwiftUI, with mpv for playback) is not written yet. Known limits:
+## Limits
 
-- iOS suspends an app in the background, which stops its torrents and downloads.
+- iOS suspends an app in the background, which stops its torrents.
 - YouTube streams are left out: they need yt-dlp, a separate program.
-- Account sync, downloads and casting are in the library but have no methods here yet.
+- Account sync, downloads, casting and addon subtitles are in the library but not in the app yet.

@@ -1,38 +1,60 @@
-name: iOS engine
+name: iOS
 
 on:
   push:
     branches: [main, ios]
-    paths: ["ios/**", "src/**", "Cargo.*", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "src/**", "test-addon/**", "Cargo.*", ".github/workflows/ios.yml"]
   pull_request:
-    paths: ["ios/**", "src/**", "Cargo.*", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "src/**", "test-addon/**", "Cargo.*", ".github/workflows/ios.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  engine:
+  app:
     runs-on: macos-15
+    timeout-minutes: 90
     env:
-      # C dependencies (SQLite, AWS-LC) read it too, so every object file targets the same iOS.
-      IPHONEOS_DEPLOYMENT_TARGET: "16.0"
       STREMFLIX_RS_NO_DHT: "1"
+      # Unsigned: a sideloading tool signs the app for the phone it installs on.
+      NO_SIGN: CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
+      - run: brew install xcodegen ffmpeg
       - run: cargo test -p stremflix-ios --locked
-      - run: cargo build -p stremflix-ios --release --locked --target aarch64-apple-ios
-      - name: Package for Xcode
+      - run: ios/build-engine.sh
+      - run: cd ios && xcodegen
+      - name: Build the app
         run: |
-          xcodebuild -create-xcframework \
-            -library target/aarch64-apple-ios/release/libstremflix_ios.a -headers ios/engine/include \
-            -output StremflixEngine.xcframework
-          ditto -c -k --keepParent StremflixEngine.xcframework StremflixEngine.xcframework.zip
+          cd ios
+          xcodebuild -project Stremflix.xcodeproj -scheme Stremflix -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build $NO_SIGN build -quiet
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Stremflix.app Payload/
+          ditto -c -k --keepParent Payload Stremflix.ipa
+          ls -lh Stremflix.ipa
       - uses: actions/upload-artifact@v7
         with:
-          name: StremflixEngine
-          path: StremflixEngine.xcframework.zip
+          name: Stremflix-ipa
+          path: ios/Stremflix.ipa
+      - name: Play a video in the simulator
+        run: |
+          scripts/make-fixtures.sh
+          cargo run --locked -p test-addon -- --media-dir demo-media/addon --seed > test-addon.log 2>&1 &
+          cd ios
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcodebuild -project Stremflix.xcodeproj -scheme Stremflix -destination "id=$device" -derivedDataPath build -resultBundlePath result.xcresult ARCHS=arm64 test
+      - name: Collect the screenshots
+        if: always()
+        run: xcrun xcresulttool export attachments --path ios/result.xcresult --output-path screenshots || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Screenshots
+          path: |
+            screenshots
+            test-addon.log

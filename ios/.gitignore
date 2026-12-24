@@ -1,0 +1,4 @@
+StremflixEngine.xcframework
+*.xcodeproj
+Generated/
+build/

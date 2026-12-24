@@ -1,0 +1,60 @@
+# XcodeGen makes Stremflix.xcodeproj from this: `cd ios && xcodegen`. Build StremflixEngine.xcframework first (build-engine.sh).
+name: Stremflix
+options:
+  bundleIdPrefix: com.dizplague
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  MPVKit:
+    url: https://github.com/mpvkit/MPVKit
+    exactVersion: 1.1.1
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  Stremflix:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - framework: StremflixEngine.xcframework
+        embed: false
+      - package: MPVKit
+      - sdk: SystemConfiguration.framework
+      - sdk: Security.framework
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Stremflix
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Posters may be plain http, as on the desktop.
+        NSAppTransportSecurity: {NSAllowsArbitraryLoads: true}
+        NSLocalNetworkUsageDescription: Finds torrent peers and addons on your own network.
+        CFBundleURLTypes:
+          - CFBundleURLName: addon
+            CFBundleURLSchemes: [stremio]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dizplague.stremflix
+  StremflixUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Stremflix
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Stremflix:
+    build:
+      targets: {Stremflix: all, StremflixUITests: [test]}
+    test:
+      targets: [StremflixUITests]
