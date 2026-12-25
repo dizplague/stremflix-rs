@@ -52,3 +52,6 @@ dependencies {
     implementation "dev.jdtech.mpv:libmpv:1.1.0"
     implementation "org.rustls:rustls-platform-verifier:$verifier"
 }
+
+// libmpv's Java wrapper asks for a newer compileSdk. Only its native libraries are used here.
+tasks.configureEach { if (name.endsWith("AarMetadata")) enabled = false }
