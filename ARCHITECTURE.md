@@ -17,6 +17,7 @@ src/player.rs   libmpv (FFI) in-process: OpenGL-rendered frames, observed proper
 src/cast/       Casting to Chromecast and DLNA TVs: discovery (mDNS, SSDP), one driver per protocol behind `Session`, and the LAN relay a TV downloads from
 src/torrent.rs  librqbit session + its HTTP streaming API on 127.0.0.1; releases run in the background, ordered before later streams. Only the files in use are fetched. torrent/nat_pmp.rs asks the router for the listen port next to librqbit's UPnP
 src/tray.rs     Tray icon (Show/Hide, Play/Pause, Quit): ksni StatusNotifierItem over D-Bus on Linux (no GTK), tray-icon on Windows/macOS
+src/tv.rs       TV mode, and the bridge to the Android activity (android/); src/app/tv.rs moves the focus with a remote
 src/update.rs   Self-update: checks GitHub releases, picks this platform's asset, unpacks it with the system tar, swaps it in for the install
 src/stremio_import.rs  Reads a local Stremio's localStorage (WebKit SQLite or Chromium LevelDB via rusty-leveldb); library items and watched-episode bitfields
 src/stremio_account.rs  Two-way sync with a Stremio account (api.strem.io)

@@ -50,5 +50,5 @@ android {
 
 dependencies {
     implementation "dev.jdtech.mpv:libmpv:1.1.0"
-    implementation "rustls:rustls-platform-verifier:$verifier"
+    implementation "org.rustls:rustls-platform-verifier:$verifier"
 }

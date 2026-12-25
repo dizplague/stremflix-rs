@@ -26,6 +26,8 @@ The Windows installer needs no admin rights: it installs for the current user in
 
 A nightly build runs every 3 hours when `main` has new commits; tagged releases are cut manually. Release builds check their channel on startup and offer to install a newer build in place (it runs after a restart).
 
+For Android TV and Google TV, see [android/README.md](android/README.md).
+
 ## Build from source
 
 Requirements:
@@ -46,6 +48,7 @@ cargo test
 | `STREMFLIX_RS_MPV_ARGS` | Extra mpv options, e.g. `--ao=null` for headless runs |
 | `STREMFLIX_RS_IPC` | mpv IPC endpoint. Default: `$TMPDIR/stremflix-rs-mpv.sock`, or `\\.\pipe\stremflix-rs-mpv` on Windows; with `STREMFLIX_RS_DATA` set, `<data>/mpv.sock` (pipe `stremflix-rs-mpv-<data path, non-alphanumerics hex-escaped>`) |
 | `STREMFLIX_RS_NO_DHT` | Disable the BitTorrent DHT (offline/CI) |
+| `STREMFLIX_RS_TV` | `1` turns on the TV interface: navigation with arrows, Enter and Escape |
 | `STREMFLIX_RS_API` | Address of the [local API](API.md) for other apps. Default: `127.0.0.1:11471`; `off` disables it |
 | `STREMFLIX_RS_STREMIO_API` | Base URL of the Stremio account API, for testing against a local server. Default: `https://api.strem.io/api/` |
 

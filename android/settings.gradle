@@ -8,7 +8,7 @@ dependencyResolutionManagement {
         // The Java half of rustls-platform-verifier: certificates are checked by Android.
         maven {
             url = uri("https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/")
-            content { includeGroup("rustls") }
+            content { includeGroup("org.rustls") }
         }
     }
 }
