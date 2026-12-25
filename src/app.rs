@@ -20,4 +20,5 @@ pub(crate) mod request;
 pub(crate) mod saved;
 pub(crate) mod settings_page;
 pub(crate) mod streams;
+pub(crate) mod tv;
 pub(crate) mod video;

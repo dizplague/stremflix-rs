@@ -12,7 +12,7 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "toki
 base64 = "0.23"
 data-encoding = "2.11.1"
 # glow (OpenGL) instead of the default wgpu: libmpv renders through OpenGL into our framebuffer.
-eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
+eframe = { version = "0.37.0", default-features = false, features = ["clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
 # Only for the feature: eframe doesn't forward it, and without it emoji in addon text (stream titles) need an OS font with outlines.
 egui = { version = "0.37.0", default-features = false, features = ["monochrome_emoji_fonts"] }
 flate2 = "1"
@@ -51,7 +51,18 @@ unicase = "2.10"
 url = "2.5.8"
 walkdir = "2.5.0"
 qrcode = { version = "0.14", default-features = false }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# accesskit: screen readers and GUI checks. Not with Android's NativeActivity.
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit"] }
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
+
+# The TV app (android/, src/tv.rs).
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+eframe = { version = "0.37.0", default-features = false, features = ["android-native-activity"] }
+jni = "0.22"
+rustls-platform-verifier = "0.7"
 
 # Allocator tuning (src/memory.rs).
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
@@ -87,6 +98,16 @@ debug = "line-tables-only"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# The TV app's library: the same program, started by android_main. An example because a package has one [lib].
+[[example]]
+name = "stremflix_tv"
+path = "src/main.rs"
+crate-type = ["cdylib"]
+required-features = ["android"]
+
+[features]
+android = []
 
 [workspace]
 members = ["test-addon"]

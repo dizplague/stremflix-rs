@@ -1,0 +1,54 @@
+plugins { id "com.android.application" }
+
+// Must match rustls-platform-verifier-android in Cargo.lock.
+def verifier = (new File(rootDir, "../Cargo.lock").text =~ /name = "rustls-platform-verifier-android"\nversion = "([^"]+)"/)[0][1]
+
+android {
+    namespace "io.github.stremflix.tv"
+    compileSdk 36
+    defaultConfig {
+        applicationId "io.github.stremflix.tv"
+        minSdk 26
+        // Not 36: that one stops sending Back as a key, which is how the app gets it.
+        targetSdk 35
+        versionCode((System.getenv("VERSION_CODE") ?: "1").toInteger())
+        versionName "0.1.0-" + (System.getenv("VERSION_NAME") ?: "dev")
+    }
+    // cargo writes the app's own libraries here (see README.md).
+    sourceSets.main.jniLibs.srcDirs = ["build/rust"]
+    splits.abi {
+        enable true
+        reset()
+        include(*(System.getenv("ABIS") ?: "arm64-v8a,armeabi-v7a").split(","))
+        universalApk true
+    }
+    signingConfigs {
+        // A fixed key, so a new build installs over the old one. It proves nothing about who built it.
+        tv {
+            storeFile file("tv.keystore")
+            storePassword "stremflix"
+            keyAlias "tv"
+            keyPassword "stremflix"
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.tv
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging.jniLibs {
+        useLegacyPackaging true
+        pickFirsts += ["**/libc++_shared.so"]
+    }
+    lint { checkReleaseBuilds false }
+}
+
+dependencies {
+    implementation "dev.jdtech.mpv:libmpv:1.1.0"
+    implementation "rustls:rustls-platform-verifier:$verifier"
+}

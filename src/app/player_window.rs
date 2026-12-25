@@ -103,6 +103,17 @@ impl eframe::App for Shell {
         if let Some(side) = &mut input.max_texture_side {
             *side = (*side).min(stremflix_rs::addon::MAX_POSTER_SIDE as usize);
         }
+        if tv::on() {
+            let mut app = self.0.borrow_mut();
+            let mut text = None;
+            for e in tv::take_events() {
+                match e {
+                    tv::Event::Text(t) => text = Some(t),
+                    tv::Event::Link(l) => drop(app.tx.send(Msg::Link(l))),
+                }
+            }
+            app.nav_tv.hook(input, text);
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {

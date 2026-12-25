@@ -12,6 +12,10 @@ impl App {
 
     /// Resolve what `r` asks for and start playback.
     pub(crate) fn start_play(&mut self, ctx: &egui::Context, mut r: Request) {
+        // There is no yt-dlp on a TV, but there is a YouTube app.
+        if stremflix_rs::addon::is_youtube(&r.source) && tv::open_url(&r.source) {
+            return;
+        }
         let lookup = r.origin.as_ref().and_then(|o| self.sub_lookup(o));
         let torrent = is_torrent_source(&r.source);
         if !torrent {

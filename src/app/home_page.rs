@@ -238,6 +238,7 @@ impl App {
             ui.horizontal(|ui| {
                 let r = page_heading(ui, tr("Streams"));
                 if std::mem::take(&mut self.show_streams) {
+                    self.nav_tv.below = tv::on().then_some(r.rect.bottom());
                     scroll_below_header(ui, r.rect);
                 }
                 let seen = self.watched_keys.contains(&key.0);
@@ -290,6 +291,7 @@ impl App {
             ui.horizontal(|ui| {
                 let r = page_heading(ui, tr("Episodes"));
                 if self.episode.is_none() && std::mem::take(&mut self.show_streams) {
+                    self.nav_tv.below = tv::on().then_some(r.rect.bottom());
                     scroll_below_header(ui, r.rect);
                 }
                 let mut seasons: Vec<Option<u32>> = self.episodes.iter().map(|v| v.season).collect();
@@ -354,7 +356,7 @@ impl App {
                         }
                         // Corner X, shown like the play button; registered after the card so it takes the click.
                         let x = egui::Rect::from_center_size(rect.right_top() + vec2(-18.0, 18.0), vec2(28.0, 28.0));
-                        let xr = ui.interact(x, r.id.with("remove"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Remove from Continue Watching"));
+                        let xr = ui.interact(x, r.id.with("remove"), if tv::on() { Sense::CLICK } else { Sense::click() }).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Remove from Continue Watching"));
                         xr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, trf!("Remove {title} from Continue Watching", title = p.title)));
                         if r.contains_pointer() || xr.has_focus() {
                             ui.painter().circle_filled(x.center(), 14.0, Color32::from_black_alpha(if xr.hovered() { 210 } else { 140 }));
@@ -362,7 +364,7 @@ impl App {
                         }
                         if xr.clicked() {
                             remove = Some(p.key.clone());
-                        } else if card_play(ui, &r, rect, &p.title) {
+                        } else if card_play(ui, &r, rect, &p.title) || tv::on() && r.clicked() {
                             cont = Some(p.clone());
                         } else if r.clicked() {
                             resume = Some(p.clone());
@@ -697,9 +699,11 @@ impl App {
                 let line: Vec<&str> = std::iter::once(kind).chain(genres.iter().take(2).map(String::as_str)).collect();
                 ui.label(RichText::new(line.join(" · ")).size(15.0).color(soft));
                 ui.add_space(10.0);
+                // Not a stop for a remote: it shows no focus.
+                let more = if tv::on() { Sense::hover() } else { Sense::click() };
                 let r = match self.image(&logo, want) {
-                    Some(t) => ui.add(egui::Image::from_texture(t).alt_text(&meta.name).max_height(150.0).max_width(col_w.min(460.0)).sense(Sense::click())),
-                    None => ui.add(capped(&meta.name, egui::FontId::new(52.0, bold()), strong, col_w, 2).sense(Sense::click())),
+                    Some(t) => ui.add(egui::Image::from_texture(t).alt_text(&meta.name).max_height(150.0).max_width(col_w.min(460.0)).sense(more)),
+                    None => ui.add(capped(&meta.name, egui::FontId::new(52.0, bold()), strong, col_w, 2).sense(more)),
                 };
                 if r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("More info")).clicked() {
                     *open = Some((meta.clone(), false));

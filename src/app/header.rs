@@ -24,7 +24,7 @@ impl App {
         let bar = egui::Rect::from_min_size(full.min, vec2(full.width(), HEADER_H));
         let bg = ui.visuals().panel_fill;
         // Registered before the header's buttons and after the page: clicks between the buttons stop here, not on what scrolled under it.
-        ui.interact(bar, ui.make_persistent_id("header"), Sense::click());
+        ui.interact(bar, ui.make_persistent_id("header"), if tv::on() { Sense::CLICK } else { Sense::click() });
         // Scrim: a soft fade over a banner, solid once the page scrolls under the header.
         ui.painter().rect_filled(bar, 0, bg.gamma_multiply((scrolled / 60.0).clamp(0.0, 1.0)));
         fade(ui.painter(), bar.with_max_y(bar.bottom() + 24.0), bg.gamma_multiply(0.92), Color32::TRANSPARENT);
@@ -85,6 +85,7 @@ impl App {
         if r.clicked() || ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F) || (!self.had_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Slash))) {
             // Opens empty, so recent searches show.
             (self.search_open, self.search) = (true, String::new());
+            self.nav_tv.type_now = tv::on();
         }
         let shown = if self.profile.is_empty() { tr("Default").to_string() } else { self.profile.clone() };
         let r = ui.put(egui::Rect::from_center_size(pos2(inner.right() - 16.0, bar.center().y), vec2(32.0, 32.0)), |ui: &mut egui::Ui| avatar(ui, &shown));
@@ -155,7 +156,7 @@ impl App {
                         let x = egui::Rect::from_center_size(pos2(r.rect.right() - 20.0, r.rect.center().y), vec2(28.0, 28.0));
                         let xr = ui.interact(x, r.id.with("remove"), Sense::click()).on_hover_text(tr("Remove"));
                         xr.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, trf!("Remove {q} from recent searches", q)));
-                        if r.hovered() || xr.hovered() {
+                        if r.hovered() || xr.hovered() || xr.has_focus() {
                             ui.painter().text(x.center(), egui::Align2::CENTER_CENTER, icons::X, egui::FontId::new(14.0, phosphor()), weak);
                         }
                         if xr.clicked() {
@@ -267,6 +268,8 @@ impl App {
             self.close_details();
         } else if self.tab == Tab::Home {
             self.search_page = None;
+        } else if tv::on() {
+            self.go_tab(Tab::Home);
         }
     }
 }

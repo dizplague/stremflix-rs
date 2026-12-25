@@ -101,6 +101,10 @@ pub(crate) fn media_action(e: souvlaki::MediaControlEvent) -> Option<MediaAction
 
 /// Inhibits screen dimming, blanking and idle sleep until dropped; `None` when no inhibit service is reachable.
 pub(crate) fn keep_awake() -> Option<keepawake::KeepAwake> {
+    if cfg!(target_os = "android") {
+        stremflix_rs::tv::keep_screen_on(true);
+        return None;
+    }
     // Linux: one missing service (ScreenSaver or logind) fails the combined request outright, so fall back to each alone.
     // catch_unwind: a failed attempt drops its half-built guard, whose unwrap can panic (see release_awake).
     [(true, true), (true, false), (false, true)].into_iter().find_map(|(display, idle)| {
@@ -110,6 +114,9 @@ pub(crate) fn keep_awake() -> Option<keepawake::KeepAwake> {
 
 /// keepawake's Linux drop unwraps the D-Bus UnInhibit call, which fails if the screensaver service went away mid-playback.
 pub(crate) fn release_awake(awake: Option<Option<keepawake::KeepAwake>>) {
+    if cfg!(target_os = "android") {
+        stremflix_rs::tv::keep_screen_on(false);
+    }
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(awake)));
 }
 

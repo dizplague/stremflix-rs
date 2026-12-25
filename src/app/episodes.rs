@@ -62,6 +62,11 @@ pub(crate) fn upsert_by_id(list: &mut Vec<(MetaPreview, Vec<Video>)>, meta: Meta
 }
 
 /// Desktop notification; never blocks the UI and a missing notification service only logs.
+#[cfg(target_os = "android")]
+pub(crate) fn os_notify(_title: String, _body: String) {}
+
+/// Desktop notification; never blocks the UI and a missing notification service only logs.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn os_notify(title: String, body: String) {
     std::thread::spawn(move || {
         if let Err(e) = notify_rust::Notification::new().appname("Stremflix-rs").summary(&title).body(&body).show() {

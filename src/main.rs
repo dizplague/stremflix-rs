@@ -23,6 +23,7 @@ use stremflix_rs::stremio_account::{Account, Synced};
 use stremflix_rs::stremio_import::{self, Import};
 use stremflix_rs::torrent::{self, Listen, NetStats, Profile, SeedLimit, TorrentEngine, fmt_rate};
 use stremflix_rs::tray::{self, Tray};
+use stremflix_rs::tv;
 
 mod app;
 mod widgets;
@@ -573,6 +574,8 @@ struct App {
     media: Option<souvlaki::MediaControls>,
     /// Title, paused and duration (s) last published to the media controls.
     media_shown: Option<(String, bool, u64)>,
+    /// Remote control navigation, in TV mode.
+    nav_tv: app::tv::Nav,
 }
 
 /// X11 takes the icon as raw pixels: at 512 px that is 1 MB, here and in the X server.
@@ -682,6 +685,7 @@ impl App {
             confirm_delete_dl: None,
             confirm_uninstall: None,
             had_focus: false,
+            nav_tv: Default::default(),
             data_import: String::new(),
             data_msg: None,
             diag_msg: None,
@@ -1674,12 +1678,20 @@ impl App {
             Some(t) => self.handle(&ctx, Msg::Link(t)),
             None => {}
         }
+        if tv::on() {
+            let page = self.tv_page();
+            self.nav_tv.run(&ctx, page, self.player.is_some());
+        }
         if self.player.is_some() && !self.detached(&ctx) {
             // The player has its own keys; don't carry a stale focus into the first page shown after it.
             self.had_focus = false;
             self.ui_player(ui);
             // Errors from the player's own controls (an external player that won't start) show while it plays.
             self.ui_toasts(&ctx, true);
+            if tv::on() {
+                let menu = self.player.as_ref().is_some_and(|p| p.menu.is_some());
+                self.nav_tv.after(&ctx, true, menu);
+            }
             return;
         }
         self.page_frame = self.poster_frame;
@@ -1690,9 +1702,16 @@ impl App {
 
         // Not a key repeat: holding Escape to leave the player must not also close the page under it. An open dropdown takes Escape for itself.
         let esc = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, .. });
-        let back = ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1) || (!self.had_focus && i.events.iter().any(esc)));
+        let back = ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1) || ((!self.had_focus || tv::on()) && i.events.iter().any(esc)));
         if back && !self.search_open && !egui::Popup::is_any_open(&ctx) {
-            self.go_back();
+            // A remote has no quick way to a toast's close button: Back closes it first.
+            if tv::on() && (self.error.is_some() || self.notice.is_some()) {
+                (self.error, self.notice) = (None, None);
+            } else if tv::on() && self.at_top() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                self.go_back();
+            }
         }
         // The search page lives on Home; any other tab (also set by links) closes it.
         if self.tab != Tab::Home {
@@ -1720,13 +1739,38 @@ impl App {
                         Tab::Settings => self.ui_settings(ui),
                     }
                 });
+                if tv::on() {
+                    self.nav_tv.scroll_page(ui);
+                }
             });
+            if tv::on() {
+                self.nav_tv.header_from = ui.ctx().viewport(|v| v.this_pass.widgets.get_layer(ui.layer_id()).count());
+            }
             // After the page, so the header paints over it and takes the clicks.
             self.ui_header(ui, full, page.state.clamped_offset().y);
         });
         self.ui_toasts(&ctx, false);
         self.ui_search_palette(&ctx);
         self.had_focus = ctx.memory(|m| m.focused().is_some());
+        if tv::on() {
+            self.nav_tv.after(&ctx, false, false);
+        }
+    }
+
+    /// What is on screen, for the remote: each page keeps its own focus.
+    fn tv_page(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        self.player.is_some().hash(&mut h);
+        self.tab.name().hash(&mut h);
+        self.selected.as_ref().map(|(m, ..)| (&m.kind, &m.id)).hash(&mut h);
+        self.search_page.as_ref().map(|p| &p.query).hash(&mut h);
+        h.finish()
+    }
+
+    /// On Home with nothing open over it: Back leaves the app.
+    fn at_top(&self) -> bool {
+        self.tab == Tab::Home && self.selected.is_none() && self.search_page.is_none() && self.loading().is_none()
     }
 
     fn on_exit(&mut self) {
@@ -1747,6 +1791,28 @@ const MIN_WINDOW: [f32; 2] = [560.0, 420.0];
 fn app_icon() -> Arc<egui::IconData> {
     static ICON: std::sync::LazyLock<Arc<egui::IconData>> = std::sync::LazyLock::new(|| Arc::new(eframe::icon_data::from_png_bytes(WINDOW_ICON).expect("bundled icon is a valid PNG")));
     ICON.clone()
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<android_activity::AndroidApp> = std::sync::OnceLock::new();
+
+/// Android's entry point, called on a thread of its own by android-activity (`TvActivity` sets the environment first).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: android_activity::AndroidApp) {
+    let dir = data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    stremflix_rs::diag::init(&dir);
+    std::panic::set_hook(Box::new(|p| stremflix_rs::elog!("panic: {p}")));
+    // SAFETY: android-activity's own pointers, before anything uses them.
+    unsafe { tv::init(app.vm_as_ptr(), app.activity_as_ptr(), &dir) };
+    let _ = ANDROID_APP.set(app);
+    if let Err(e) = main() {
+        stremflix_rs::elog!("error: {e}");
+    }
+    tv::finish();
+    // The event loop can't be built twice in one process, which Android would otherwise keep for the next launch.
+    std::process::exit(0);
 }
 
 fn main() -> eframe::Result {
@@ -1813,10 +1879,18 @@ fn main() -> eframe::Result {
         viewport: vp
             .with_title("Stremflix-rs")
             .with_icon(app_icon()),
+        #[cfg(target_os = "android")]
+        android_app: ANDROID_APP.get().cloned(),
         ..Default::default()
     };
     let creator: eframe::AppCreator = Box::new(move |cc| {
         install_fonts(&cc.egui_ctx);
+        if tv::on() {
+            // One window only: no separate player window or mini player.
+            cc.egui_ctx.set_embed_viewports(true);
+            let ctx = cc.egui_ctx.clone();
+            tv::on_event(Box::new(move || wake_main(&ctx)));
+        }
         apply_theme(&cc.egui_ctx, app.light, ACCENTS[app.accent].1);
         cc.egui_ctx.set_zoom_factor(app.ui_scale);
         app.gl_proc = cc.get_proc_address.clone();
@@ -1827,13 +1901,16 @@ fn main() -> eframe::Result {
         app.sync_account(&cc.egui_ctx, false);
         let client = app.client.clone();
         // A failed check (offline, rate limit) only logs: it shouldn't show as an error.
-        app.spawn(&cc.egui_ctx, async move {
-            stremflix_rs::update::cleanup();
-            Ok(Msg::Update(stremflix_rs::update::check(&client).await.unwrap_or_else(|e| {
-                stremflix_rs::elog!("update check: {e:#}");
-                None
-            })))
-        });
+        // The APK is installed by the system, not swapped in place.
+        if cfg!(not(target_os = "android")) {
+            app.spawn(&cc.egui_ctx, async move {
+                stremflix_rs::update::cleanup();
+                Ok(Msg::Update(stremflix_rs::update::check(&client).await.unwrap_or_else(|e| {
+                    stremflix_rs::elog!("update check: {e:#}");
+                    None
+                })))
+            });
+        }
         let (tx, ctx) = (app.tx.clone(), cc.egui_ctx.clone());
         let images = app.images.clone();
         app.rt.spawn_blocking(move || images.prune());

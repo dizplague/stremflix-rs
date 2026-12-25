@@ -353,6 +353,9 @@ impl App {
         let arrows = focused.is_none() || focused == p.control_focus;
         // Escape drops the focus first. egui already did, so tell it by the last frame's.
         let had_focus = p.control_focus.is_some();
+        // OK on a remote with no control focused: what the player offers (Skip intro, Watch now), else pause.
+        let ok = tv::on() && focused.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+        let offered = std::mem::take(&mut self.nav_tv.offer);
         let typing = ctx.text_edit_focused(); // read outside ctx.input, like the ones below
         let line = ctx.options(|o| o.input_options.line_scroll_speed); // read outside ctx.input to avoid nested locking
         let over_vol = ctx.read_response(vol_id).is_some_and(|r| r.hovered()); // also outside ctx.input
@@ -363,7 +366,11 @@ impl App {
             let k = |key| !typing && i.key_pressed(key);
             // Space activates a focused popover control, so it must not also toggle pause.
             // A short Space press pauses on release; a hold is 2x speed, like the mouse.
-            if (i.key_released(Space) && (focused.is_none() || on_seek || on_vol) && !long) || k(K) { cmd(&["cycle", "pause"]) }
+            if (i.key_released(Space) && (focused.is_none() || on_seek || on_vol) && !long) || k(K) || tv::on() && k(MediaPlayPause) || (ok && !offered) { cmd(&["cycle", "pause"]) }
+            for (key, dir) in [(MediaTrackPrevious, -1.0), (MediaTrackNext, 1.0)] {
+                if tv::on() && k(key) { seek = Some((dir * self.seek_steps[1] as f64, true)) }
+            }
+            if tv::on() && k(MediaStop) { back = true }
             let step = |key| self.seek_steps[shift_held(&i.events, key) as usize] as f64;
             for (key, dir, across) in [(ArrowLeft, -1.0, true), (ArrowRight, 1.0, true), (ArrowDown, -1.0, false), (ArrowUp, 1.0, false)] {
                 if !arrows || !k(key) {
@@ -394,14 +401,19 @@ impl App {
             if i.key_pressed(Escape) {
                 if p.menu.is_some() { p.menu = None } else if had_focus {} else if fs { toggle_fs = true } else { back = true }
             }
-            if i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_pressed() || !i.events.is_empty() {
-                p.osd_until = now + 3.0;
+            if i.pointer.delta() != egui::Vec2::ZERO || i.pointer.any_pressed() || !i.events.is_empty() || self.nav_tv.moved {
+                p.osd_until = now + if tv::on() { crate::app::tv::OSD_SECS } else { 3.0 };
             }
         });
         // Loading keeps the controls up, and they stay 3 s after it ends.
         if st.buffering || vw == 0 {
             p.osd_until = now + 3.0;
         }
+        // No pointer brings the controls back on a TV, so they may go while one is focused: any key shows them again.
+        if tv::on() && focused.is_some() && p.menu.is_none() && !st.paused && now >= p.osd_until {
+            ctx.memory_mut(|m| focused.into_iter().for_each(|f| m.surrender_focus(f)));
+        }
+        let focused = focused.filter(|_| !tv::on());
         let show = tv.is_some() || st.paused || focused.is_some() || p.menu.is_some() || p.scrub.is_some() || now < p.osd_until;
         if now < p.osd_until {
             ctx.request_repaint_after(Duration::from_secs_f64(p.osd_until - now));
@@ -461,7 +473,7 @@ impl App {
             paint.galley(rect.min + vec2(82.0, 46.0 - title.size().y / 2.0), title, white);
             // Without windows of its own (egui's tests) there is no mini player.
             mini = !ctx.embed_viewports() && icon(ui, "mini", pos2(rect.right() - 116.0, rect.top() + 46.0), icons::PICTURE_IN_PICTURE, tr("Mini player")).clicked();
-            toggle_fs |= icon(ui, "full screen", pos2(rect.right() - 52.0, rect.top() + 46.0), if fs { icons::ARROWS_IN } else { icons::ARROWS_OUT }, if fs { tr("Exit full screen") } else { tr("Full screen") }).clicked();
+            toggle_fs |= !tv::on() && icon(ui, "full screen", pos2(rect.right() - 52.0, rect.top() + 46.0), if fs { icons::ARROWS_IN } else { icons::ARROWS_OUT }, if fs { tr("Exit full screen") } else { tr("Full screen") }).clicked();
 
             // Seek bar between elapsed and total time: thin track, purple progress and knob; drag or click to seek.
             let font = egui::FontId::proportional(15.0);
@@ -971,7 +983,13 @@ impl App {
                     let left = r.center().x - (label.size().x + 30.0) / 2.0;
                     paint.text(pos2(left + 9.0, by), egui::Align2::CENTER_CENTER, glyph, egui::FontId::new(18.0, family), color);
                     paint.galley(pos2(left + 30.0, by - label.size().y / 2.0), label, color);
-                    if resp.clicked() {
+                    let mut clicked = resp.clicked();
+                    if tv::on() && id == "up_next_watch" && ctx.memory(|m| m.focused()).is_none() {
+                        self.nav_tv.offer = true;
+                        clicked |= ok;
+                        paint.rect_filled(r, 25, Color32::from_white_alpha(50));
+                    }
+                    if clicked {
                         if id == "up_next_watch" { next = true } else { p.next_dismissed = true }
                     }
                 }
@@ -999,9 +1017,15 @@ impl App {
             }
             control(ui, &resp, 25);
             paint.text(r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(17.0), Color32::WHITE);
-            if resp.clicked() && to_next {
+            let mut clicked = resp.clicked();
+            if tv::on() && ctx.memory(|m| m.focused()).is_none() && !self.nav_tv.offer {
+                self.nav_tv.offer = true;
+                clicked |= ok && offered;
+                paint.rect_stroke(r.expand(4.0), 29, egui::Stroke::new(3.0, accent(ui.ctx())), egui::StrokeKind::Inside);
+            }
+            if clicked && to_next {
                 next = true;
-            } else if resp.clicked() {
+            } else if clicked {
                 seek = Some((sk.end, false));
                 p.skip_done = Some(sk.end);
             }

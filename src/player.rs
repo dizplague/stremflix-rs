@@ -125,7 +125,7 @@ pub fn load_mpv() -> Result<(), String> {
         for name in MPV_LIBS {
             // SAFETY: libmpv's initializers are safe to run on any thread.
             match unsafe { libloading::Library::new(name) } {
-                Ok(lib) => match unsafe { Mpv::load(lib) } {
+                Ok(lib) => match unsafe { share_java_vm(&lib); Mpv::load(lib) } {
                     Ok(api) => return Ok(api),
                     Err(e) => errs.push(format!("{name}: {e}")),
                 },
@@ -137,6 +137,45 @@ pub fn load_mpv() -> Result<(), String> {
     .as_ref()
     .map(|_| ())
     .map_err(Clone::clone)
+}
+
+/// Gives FFmpeg the Java VM: MediaCodec decoders and mpv's AudioTrack output are Java APIs. No-op off Android.
+/// The function is FFmpeg's, which may be linked into libmpv or be a library of its own.
+#[cfg(target_os = "android")]
+unsafe fn share_java_vm(mpv: &libloading::Library) {
+    type SetVm = unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int;
+    let vm = crate::tv::java_vm();
+    if vm.is_null() {
+        return;
+    }
+    let set = |lib: &libloading::Library| -> bool {
+        match unsafe { lib.get::<SetVm>(b"av_jni_set_java_vm\0") } {
+            Ok(f) => unsafe { f(vm, std::ptr::null_mut()) >= 0 },
+            Err(_) => false,
+        }
+    };
+    let avcodec = unsafe { libloading::Library::new("libavcodec.so") };
+    let done = avcodec.as_ref().is_ok_and(&set) || set(mpv);
+    if !done {
+        crate::elog!("error: FFmpeg has no Java VM: no hardware decoding");
+    }
+    // Stays loaded with libmpv, which uses it.
+    std::mem::forget(avcodec);
+}
+
+#[cfg(not(target_os = "android"))]
+unsafe fn share_java_vm(_: &libloading::Library) {}
+
+/// The playing mpv, for [`pause_active`]; null when nothing plays.
+static ACTIVE: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+/// Pauses what plays, from any thread.
+pub fn pause_active() {
+    // Held for the call, so `stop` can't free the instance under it.
+    let mpv = ACTIVE.lock().unwrap();
+    if *mpv != 0 {
+        let _ = command_on(*mpv as *mut c_void, 0, &["set", "pause", "yes"]);
+    }
 }
 
 /// Only reached through a `Player`, which `launch` creates after `load_mpv` succeeded.
@@ -277,7 +316,9 @@ pub fn zoom_value(tenths: i32) -> String {
 /// mpv `hwdec` value: GPU decoders with zero-copy OpenGL interop only, or software decoding.
 /// Copy-back decoders (e.g. vulkan-copy) corrupted frames in testing.
 pub fn hwdec_value(on: bool) -> &'static str {
-    if on { "nvdec,vaapi,videotoolbox,d3d11va" } else { "no" }
+    // Android: straight into a GL texture where the driver can, else copied (TV chips are too slow to decode in software).
+    let gpu = if cfg!(target_os = "android") { "mediacodec,mediacodec-copy" } else { "nvdec,vaapi,videotoolbox,d3d11va" };
+    if on { gpu } else { "no" }
 }
 
 /// Preset text colors: label and mpv `sub-color` value.
@@ -978,6 +1019,14 @@ pub struct Launch<'a> {
     pub tuning: &'a Tuning,
 }
 
+/// What a TV box needs: cheap scaling for its small GPU, and less read-ahead for its small memory. Before the app's own options, which win.
+fn tv_options() -> Vec<(String, String)> {
+    if !cfg!(target_os = "android") {
+        return Vec::new();
+    }
+    [("profile", "fast"), ("ao", "audiotrack,aaudio,opensles"), ("demuxer-max-bytes", "64MiB"), ("sub-font", "Roboto"), ("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")].map(|(k, v)| (k.into(), v.into())).into()
+}
+
 impl Player {
     /// `source` is a URL or local path, passed to `loadfile` as a plain argument (never parsed as options).
     /// `wake` is called from mpv's thread whenever a new frame is ready.
@@ -995,7 +1044,8 @@ impl Player {
         let mut p = Self { mpv, render: std::ptr::null_mut(), wake: Box::into_raw(Box::new(wake)), gl_proc: Box::new(gl_proc), subs: o.subtitles.to_vec(), slang: slang.to_string(), subs_off: Cell::new(o.subs_off), smart: SmartSubs::new(o.smart_subs), audio_device: o.tuning.audio_device.clone(), source: source.to_string(), loaded: false, subs_opening: 0, subs_opened: 0, suspended: None, reselect: None, alive: true, ytdl_error: None, done: vec![], state: State::default() };
         let socket = ipc_socket_path();
         let _ = std::fs::remove_file(&socket);
-        let mut opts: Vec<(String, String)> = [
+        let mut opts: Vec<(String, String)> = tv_options();
+        opts.extend([
             ("vo", "libmpv"),
             ("input-ipc-server", &*socket.to_string_lossy()),
             ("keep-open", "yes"),
@@ -1007,9 +1057,7 @@ impl Player {
             ("force-media-title", o.title),
             ("start", &format!("{:.1}", o.start)),
         ]
-        .into_iter()
-        .map(|(k, v)| (k.into(), v.into()))
-        .collect();
+        .map(|(k, v)| (String::from(k), String::from(v))));
         for (k, v) in [("alang", alang), ("slang", slang)] {
             if !v.is_empty() {
                 opts.push((k.into(), v.into()));
@@ -1059,6 +1107,7 @@ impl Player {
             unsafe { mpv_request_log_messages(mpv, c"error".as_ptr()) };
         }
         p.command(&["loadfile", source])?;
+        *ACTIVE.lock().unwrap() = mpv as usize;
         Ok(p)
     }
 
@@ -1313,6 +1362,12 @@ impl Player {
     pub fn stop(&mut self) {
         if self.mpv.is_null() {
             return;
+        }
+        {
+            let mut active = ACTIVE.lock().unwrap();
+            if *active == self.mpv as usize {
+                *active = 0;
+            }
         }
         unsafe {
             if !self.render.is_null() {

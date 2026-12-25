@@ -813,6 +813,9 @@ pub fn card(ui: &mut egui::Ui, size: egui::Vec2, label: &str) -> (egui::Response
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let target = if r.is_pointer_button_down_on() { 0.96 } else if r.contains_pointer() || r.has_focus() { GROW } else { 1.0 };
     let s = ui.ctx().animate_value_with_time(r.id, target, 0.15);
+    if stremflix_rs::tv::on() && r.gained_focus() {
+        r.scroll_to_me(None); // along its strip; the page scrolls itself
+    }
     let poster = egui::Rect::from_min_size(slot.min, size * GROW);
     (r, egui::Rect::from_center_size(poster.center(), size * s))
 }
@@ -902,7 +905,8 @@ pub fn card_edge(ui: &egui::Ui, rect: egui::Rect) {
 /// Registered after the card, so it takes the click.
 pub fn card_play(ui: &mut egui::Ui, card: &egui::Response, rect: egui::Rect, label: &str) -> bool {
     let b = egui::Rect::from_center_size(rect.center(), vec2(56.0, 56.0));
-    let r = ui.interact(b, card.id.with("play"), Sense::click());
+    // With a remote the card itself takes the focus.
+    let r = ui.interact(b, card.id.with("play"), if stremflix_rs::tv::on() { Sense::CLICK } else { Sense::click() });
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, trf!("Play {title}", title = label)));
     if card.contains_pointer() || r.has_focus() {
         let p = ui.painter();
