@@ -21,7 +21,6 @@ getrandom = "0.4.3"
 jiff = { version = "0.2.39", default-features = false, features = ["std"] }
 if-addrs = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-keepawake = "0.6"
 libloading = "0.8"
 librqbit = { version = "9.1.0", default-features = false, features = ["http-api", "http-api-client", "tracing-subscriber-utils"] }
 librqbit-dualstack-sockets = "0.7.0"
@@ -56,6 +55,7 @@ qrcode = { version = "0.14", default-features = false }
 # accesskit: screen readers and GUI checks. Not with Android's NativeActivity.
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit"] }
 librqbit = { version = "9.1.0", default-features = false, features = ["default-tls"] }
+keepawake = "0.6"
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
 
 # The TV app (android/, src/tv.rs).

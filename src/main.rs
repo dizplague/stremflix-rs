@@ -321,7 +321,7 @@ struct Playing {
     repeat: bool,
     zoom: i32,
     /// Screen/idle inhibit, attempted once per unpaused stretch (inner `None`: unavailable); embedded mpv can't do it itself.
-    awake: Option<Option<keepawake::KeepAwake>>,
+    awake: Option<Option<Awake>>,
     /// Video track to restore once the window is shown again; video is off while hidden.
     hidden_vid: Option<String>,
     /// Paused by the pause-on-minimize setting, so only then resume on restore.

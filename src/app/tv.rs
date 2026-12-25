@@ -64,6 +64,8 @@ pub(crate) struct Nav {
     pub(crate) below: Option<f32>,
     /// OK presses the player's Skip or Watch now button while no control is focused.
     pub(crate) offer: bool,
+    /// Enter was pressed in an open menu.
+    chose: bool,
 }
 
 /// A widget the focus can go to.
@@ -135,6 +137,7 @@ impl Nav {
     /// Moves the focus; call before the page is drawn. `page` names what is shown.
     pub(crate) fn run(&mut self, ctx: &egui::Context, page: u64, player: bool) {
         self.moved = false;
+        self.chose = egui::Popup::is_any_open(ctx) && !ctx.text_edit_focused() && ctx.input(|i| i.key_pressed(Key::Enter));
         let dir = self.dir.take();
         let focused = ctx.memory(|m| m.focused());
         let changed = std::mem::replace(&mut self.page, page) != page;
@@ -189,7 +192,7 @@ impl Nav {
                 spots.iter().max_by(|a, b| (a.rect.bottom() - a.rect.left()).total_cmp(&(b.rect.bottom() - b.rect.left()))).copied()
             } else {
                 known
-                    .or_else(|| self.last.and_then(|l| spots.iter().min_by(|a, b| a.rect.center().distance(l.center()).total_cmp(&b.rect.center().distance(l.center())))).copied())
+                    .or_else(|| self.last.filter(|_| layer == base).and_then(|l| spots.iter().min_by(|a, b| a.rect.center().distance(l.center()).total_cmp(&b.rect.center().distance(l.center())))).copied())
                     .or_else(|| first(&spots))
                     .or_else(|| dir.and_then(|_| first(&header)))
             };
@@ -248,6 +251,10 @@ impl Nav {
 
     /// Notes what the focused widget does with keys; call after everything is drawn.
     pub(crate) fn after(&mut self, ctx: &egui::Context, player: bool, menu: bool) {
+        // egui closes a menu after a click with the pointer only.
+        if std::mem::take(&mut self.chose) {
+            egui::Popup::close_all(ctx);
+        }
         // Not taken by the page: its own area scrolls it into view, as for a screen reader.
         if let Some((id, _)) = self.scroll.take() {
             ctx.request_repaint();
