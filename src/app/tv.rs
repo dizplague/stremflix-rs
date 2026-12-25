@@ -283,6 +283,10 @@ impl Nav {
             return;
         }
         let (text, password) = ctx.output(|o| (o.events.iter().rev().find_map(|e| e.widget_info().current_text_value.clone()), o.ime.as_ref().map(|i| i.purpose == egui::IMEPurpose::Password)));
+        // winit would open the keyboard for a field the focus only passes, and it would take the remote's keys.
+        if cfg!(target_os = "android") {
+            ctx.output_mut(|o| o.ime = None);
+        }
         let field = self.field.get_or_insert_default();
         if let Some(t) = text {
             field.0 = t;
