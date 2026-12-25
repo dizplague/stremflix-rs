@@ -25,8 +25,12 @@ key DPAD_RIGHT DPAD_RIGHT; shot 10-controls 1
 key HOME; shot 11-away 2
 adb shell am start -W $app/.TvActivity; shot 12-back 4
 key DPAD_CENTER; shot 13-resumed 4
+key DPAD_DOWN DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT DPAD_CENTER; shot 14-menu 1
+key BACK BACK; shot 15-left 3
 adb logcat -d > shots/logcat.txt
-adb shell "run-as $app cat files/stremflix-rs/stremflix-rs.log" > shots/app.log 2>&1
+echo "app log:"; grep -E "RustStd|stremflix" shots/logcat.txt | cut -c1-220 | tail -60
+# In the log too, for whoever can read it but not download artifacts.
+montage shots/[01]*.png -tile 3x -geometry 640x360+3+3 -quality 60 shots/sheet.jpg && { echo "sheet:begin"; base64 -w 4000 shots/sheet.jpg; echo "sheet:end"; }
 pid=$(adb shell pidof $app | tr -d '\r')
 kill $addon
 [ -n "$pid" ] && ! grep -q "Fatal signal\|panic: " shots/logcat.txt || { echo "the app crashed"; grep -B2 -A30 "Fatal signal\|panic: \|FATAL EXCEPTION" shots/logcat.txt | head -80; exit 1; }
