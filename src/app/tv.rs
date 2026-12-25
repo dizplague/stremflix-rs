@@ -254,7 +254,21 @@ impl Nav {
             self.reveal = Some(id);
         }
         let focused = ctx.memory(|m| m.focused());
-        let drags = focused.and_then(|f| ctx.viewport(|v| v.this_pass.widgets.get(f).map(|w| w.sense.senses_drag()))).unwrap_or(false);
+        let widget = focused.and_then(|f| ctx.viewport(|v| v.this_pass.widgets.get(f).copied()));
+        let drags = widget.is_some_and(|w| w.sense.senses_drag());
+        if let Some(w) = widget {
+            // One clear ring for everything, to read from across the room.
+            let mut r = w.rect;
+            let card = r.width() < 200.0 && r.height() > 200.0;
+            if card {
+                r.max.y -= CAPTION_H;
+            }
+            let radius = if card { 14.0 } else { (r.height() / 2.0).min(if r.width() > 320.0 { 8.0 } else { 24.0 }) };
+            let clip = if w.layer_id == LayerId::background() { ctx.content_rect() } else { w.interact_rect.expand(8.0) };
+            let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("tv focus"))).with_clip_rect(clip);
+            painter.rect_stroke(r.expand(2.0), radius + 2.0, egui::Stroke::new(3.0, Color32::WHITE), egui::StrokeKind::Middle);
+            painter.rect_stroke(r.expand(4.5), radius + 4.5, egui::Stroke::new(2.0, Color32::from_black_alpha(140)), egui::StrokeKind::Middle);
+        }
         let typing = ctx.text_edit_focused();
         self.keeps_across = !typing && (drags || player && !menu && focused.is_none());
         if !typing {

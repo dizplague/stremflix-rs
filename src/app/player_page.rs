@@ -568,7 +568,8 @@ impl App {
             let vmax = if p.on_tv { TV_VOLUME_MAX } else { VOLUME_MAX };
             // Volume slider next to the speaker.
             let vbar = egui::Rect::from_min_size(pos2(vx + 36.0, y - 12.0), vec2(volume_width(vx + 36.0, rect.right()), 24.0));
-            let vr = ui.interact(vbar, vol_id, Sense::click_and_drag());
+            // A TV remote has its own volume keys; focusable, the slider would only hold Left and Right.
+            let vr = ui.interact(vbar, vol_id, if tv::on() { Sense::CLICK | Sense::DRAG } else { Sense::click_and_drag() });
             control(ui, &vr, 6);
             match slider_node(ui, &vr, tr("Volume"), p.volume, vmax, if st.muted { tr("Muted").into() } else { format!("{:.0}%", p.volume) }) {
                 Some(SliderMove::By(n)) => p.volume += n * 5.0,

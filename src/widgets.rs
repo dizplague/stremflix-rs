@@ -210,7 +210,8 @@ pub fn field_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 /// Keyboard-focus outline for the custom-painted controls.
 pub fn focus_ring(ui: &egui::Ui, r: &egui::Response, radius: u8) {
-    if r.has_focus() {
+    // On a TV `Nav::after` draws one around whatever is focused.
+    if r.has_focus() && !stremflix_rs::tv::on() {
         ui.painter().rect_stroke(r.rect, radius, egui::Stroke::new(2.0, accent(ui.ctx())), egui::StrokeKind::Inside);
     }
 }

@@ -23,7 +23,7 @@ if-addrs = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 keepawake = "0.6"
 libloading = "0.8"
-librqbit = { version = "9.1.0", features = ["http-api", "tracing-subscriber-utils"] }
+librqbit = { version = "9.1.0", default-features = false, features = ["http-api", "http-api-client", "tracing-subscriber-utils"] }
 librqbit-dualstack-sockets = "0.7.0"
 # The router's address, for NAT-PMP.
 netdev = { version = "0.48", default-features = false, features = ["gateway"] }
@@ -55,6 +55,7 @@ qrcode = { version = "0.14", default-features = false }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # accesskit: screen readers and GUI checks. Not with Android's NativeActivity.
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit"] }
+librqbit = { version = "9.1.0", default-features = false, features = ["default-tls"] }
 notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
 
 # The TV app (android/, src/tv.rs).
@@ -62,6 +63,8 @@ notify-rust = { version = "4.18.2", default-features = false, features = ["z"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 eframe = { version = "0.37.0", default-features = false, features = ["android-native-activity"] }
 jni = "0.22"
+# Hashes with ring: the default is OpenSSL, which Android has no public copy of.
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 rustls-platform-verifier = "0.7"
 
 # Allocator tuning (src/memory.rs).
@@ -88,6 +91,9 @@ tray-icon = { version = "0.26.1", default-features = false }
 # Certificate of the fake Chromecast.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 tempfile = "3.27.0"
+
+# Not on Android: it takes librqbit with its default features.
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
 test-addon = { path = "test-addon" }
 
 # smaller debug info: faster linking and smaller target dir; backtraces keep file:line (CARGO_PROFILE_DEV_DEBUG=true for a debugger)
