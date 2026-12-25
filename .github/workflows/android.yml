@@ -53,7 +53,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.14.3 }
+        with: { gradle-version: 8.14.3, cache-read-only: false }
       - uses: actions/download-artifact@v4
         with: { pattern: lib-*, path: android/app/build/rust, merge-multiple: true }
       - name: Build
@@ -63,10 +63,14 @@ jobs:
           VERSION_NAME: ${{ github.run_number }}
         run: |
           mkdir -p ../dist ../emulator
-          ABIS=x86_64 gradle --no-daemon :app:assembleRelease
+          # Maven Central sometimes answers 429 to GitHub's shared addresses.
+          build() { for wait in 30 90 180 0; do gradle --no-daemon :app:assembleRelease && return; sleep $wait; done; return 1; }
+          export ABIS=x86_64
+          build
+          unset ABIS
           cp app/build/outputs/apk/release/app-x86_64-release.apk ../emulator/test.apk
           rm -rf app/build/outputs app/build/rust/x86_64
-          gradle --no-daemon :app:assembleRelease
+          build
           cp app/build/outputs/apk/release/app-arm64-v8a-release.apk ../dist/stremflix-tv-arm64.apk
           cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk ../dist/stremflix-tv-arm32.apk
           ls -la ../dist; for f in ../dist/*.apk; do unzip -l "$f" | grep lib/; done
