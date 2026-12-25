@@ -105,14 +105,14 @@ pub(crate) struct Awake;
 
 #[cfg(target_os = "android")]
 pub(crate) fn keep_awake() -> Option<Awake> {
-    tv::keep_screen_on(true);
+    stremflix_rs::tv::keep_screen_on(true);
     Some(Awake)
 }
 
 #[cfg(target_os = "android")]
 impl Drop for Awake {
     fn drop(&mut self) {
-        tv::keep_screen_on(false);
+        stremflix_rs::tv::keep_screen_on(false);
     }
 }
 
