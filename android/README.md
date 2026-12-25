@@ -27,7 +27,11 @@ It needs Android 8 or later. The APKs are signed with `app/tv.keystore`, whose p
 
 - No separate player window, mini player, tray, self-update, new-episode notifications, or external player.
 - A Continue Watching card resumes at once; removing one isn't possible with a remote.
-- Video is decoded by the TV's chip (MediaCodec). HDR is converted to SDR.
+- Video is decoded by the TV's chip (MediaCodec) and goes straight to the screen: mpv's `mediacodec_embed` output
+  writes each frame into an Android surface under the app's (translucent) window, and the display hardware shows it.
+  Frames never pass through OpenGL, which a TV chip can't do fast enough for 1080p and up while the UI is drawn too.
+  Subtitles are drawn by the app as plain text there (mpv can't draw on that surface), and picture tuning (shaders,
+  zoom) doesn't apply. Turning hardware decoding off plays through OpenGL as on the desktop.
 - Torrents are stored in the app's own folder while they play, so the TV needs free space for them.
 
 ## Build it yourself

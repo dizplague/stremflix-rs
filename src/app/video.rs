@@ -3,6 +3,29 @@
 use eframe::egui::{self, Color32, pos2, vec2};
 use eframe::glow::{self, HasContext};
 use stremflix_rs::player::Player;
+use stremflix_rs::tv;
+
+/// Where a video of display size `video` goes in `rect` when it plays on its own Android surface: letterboxed, or
+/// (`fill`) covering `rect` and cropped at its edges. `None` until the size is known.
+pub(crate) fn surface_rect(rect: egui::Rect, [vw, vh]: [usize; 2], fill: bool) -> Option<egui::Rect> {
+    if vw == 0 || vh == 0 {
+        return None;
+    }
+    let (sx, sy) = (rect.width() / vw as f32, rect.height() / vh as f32);
+    let scale = if fill { sx.max(sy) } else { sx.min(sy) };
+    Some(egui::Rect::from_center_size(rect.center(), vec2(vw as f32, vh as f32) * scale))
+}
+
+/// The parts of `rect` around `hole` (top, bottom, left, right), painted black so only the video shows through.
+pub(crate) fn bars(rect: egui::Rect, hole: egui::Rect) -> [egui::Rect; 4] {
+    let hole = hole.intersect(rect);
+    [
+        egui::Rect::from_min_max(rect.min, pos2(rect.max.x, hole.min.y)),
+        egui::Rect::from_min_max(pos2(rect.min.x, hole.max.y), rect.max),
+        egui::Rect::from_min_max(pos2(rect.min.x, hole.min.y), pos2(hole.min.x, hole.max.y)),
+        egui::Rect::from_min_max(pos2(hole.max.x, hole.min.y), pos2(rect.max.x, hole.max.y)),
+    ]
+}
 
 /// The framebuffer mpv renders into, its texture (owned by egui once registered) and pixel size. Kept across playbacks, empty in between.
 pub(crate) struct VideoSurface {
@@ -36,6 +59,16 @@ impl VideoSurface {
         let [vw, vh] = player.state.video;
         if vw == 0 || vh == 0 {
             return false;
+        }
+        // On its own surface the display hardware draws the picture: only put that surface under the hole.
+        if player.embedded() {
+            if let Some(r) = surface_rect(rect, [vw, vh], fill) {
+                let ppp = ui.ctx().pixels_per_point();
+                let (x, y) = ((r.min.x * ppp).round() as i32, (r.min.y * ppp).round() as i32);
+                let (w, h) = (((r.max.x * ppp).round() as i32 - x).max(1), ((r.max.y * ppp).round() as i32 - y).max(1));
+                tv::video_rect([x, y, w, h]);
+            }
+            return true;
         }
         let fit = (rect.width() / vw as f32).min(rect.height() / vh as f32);
         // Fill renders into the whole window so panscan has something to crop.
@@ -93,5 +126,44 @@ impl VideoSurface {
         self.size = size;
         self.allocated = true;
         self.id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn r(x0: f32, y0: f32, x1: f32, y1: f32) -> egui::Rect {
+        egui::Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))
+    }
+
+    #[test]
+    fn surface_rect_letterboxes_or_covers() {
+        let screen = r(0.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(surface_rect(screen, [0, 1080], false), None);
+        // 2.39:1 film on a 16:9 screen: full width, bars above and below.
+        let fit = surface_rect(screen, [2579, 1080], false).unwrap();
+        assert_eq!(fit.width(), 1920.0);
+        assert!((fit.height() - 804.03).abs() < 0.1 && (fit.center().y - 540.0).abs() < 0.01);
+        // Fill covers the height and reaches past the sides.
+        let cover = surface_rect(screen, [2579, 1080], true).unwrap();
+        assert_eq!(cover.height(), 1080.0);
+        assert!(cover.min.x < 0.0 && cover.max.x > 1920.0);
+        // 4:3 is pillarboxed.
+        let four3 = surface_rect(screen, [1440, 1080], false).unwrap();
+        assert_eq!((four3.min.x, four3.max.x, four3.height()), (240.0, 1680.0, 1080.0));
+    }
+
+    #[test]
+    fn bars_cover_everything_but_the_hole() {
+        let screen = r(0.0, 0.0, 100.0, 50.0);
+        let [top, bottom, left, right] = bars(screen, r(0.0, 10.0, 100.0, 40.0));
+        assert_eq!((top, bottom), (r(0.0, 0.0, 100.0, 10.0), r(0.0, 40.0, 100.0, 50.0)));
+        assert!(left.width() <= 0.0 && right.width() <= 0.0);
+        // A cropped (larger) hole leaves no bars.
+        let all = bars(screen, r(-20.0, 0.0, 120.0, 50.0));
+        assert!(all.iter().all(|b| b.width() <= 0.0 || b.height() <= 0.0));
+        let [_, _, left, right] = bars(screen, r(25.0, 0.0, 75.0, 50.0));
+        assert_eq!((left, right), (r(0.0, 0.0, 25.0, 50.0), r(75.0, 0.0, 100.0, 50.0)));
     }
 }

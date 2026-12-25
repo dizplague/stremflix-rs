@@ -98,6 +98,18 @@ impl Shell {
 }
 
 impl eframe::App for Shell {
+    /// On Android the window is translucent (`TvActivity`), so a video on its own surface can show under it: the
+    /// frame is cleared to transparent while one plays there, and to an opaque dark gray otherwise.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if cfg!(target_os = "android") {
+            let app = self.0.borrow();
+            let hole = app.cast.session.is_none() && app.player.as_ref().is_some_and(|p| p.player.embedded());
+            return if hole { [0.0; 4] } else { egui::Color32::from_rgb(12, 12, 12).to_normalized_gamma_f32() };
+        }
+        // eframe's own default.
+        egui::Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32()
+    }
+
     /// egui makes its glyph atlas as wide as the GPU allows (often 16384), and doubling a sheet that wide wastes megabytes, on the GPU and in a copy here.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
         if let Some(side) = &mut input.max_texture_side {

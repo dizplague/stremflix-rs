@@ -52,6 +52,12 @@ mod sys {
     pub fn edit_text(_text: &str, _password: bool) -> bool {
         false
     }
+    /// The Android video surface for mpv's `wid`; `None` off Android, where mpv renders through OpenGL.
+    pub fn video_surface() -> Option<i64> {
+        None
+    }
+    pub fn video_rect(_rect: [i32; 4]) {}
+    pub fn hide_video() {}
 }
 
 #[cfg(target_os = "android")]
@@ -66,6 +72,10 @@ mod sys {
     use std::sync::OnceLock;
 
     static ACTIVITY: OnceLock<(JavaVM, Global<JObject<'static>>)> = OnceLock::new();
+    /// The `android.view.Surface` handed to mpv as `wid`, held for as long as mpv may use it.
+    static SURFACE: std::sync::Mutex<Option<Global<JObject<'static>>>> = std::sync::Mutex::new(None);
+    /// Where the video surface is, so the activity is only told when it moves; `None` while hidden.
+    static RECT: std::sync::Mutex<Option<[i32; 4]>> = std::sync::Mutex::new(None);
 
     /// Call first thing in `android_main`, before any network use.
     ///
@@ -135,6 +145,72 @@ mod sys {
             env.call_method(a, jni_str!("editText"), jni_sig!("(Ljava/lang/String;Z)V"), &[JValue::Object(&text), JValue::Bool(password)])?;
             Ok(true)
         })
+    }
+
+    /// Keeps `surface` (a local reference to an `android.view.Surface`) for mpv; its handle as mpv's `wid`.
+    fn keep_surface(env: &mut Env, surface: JObject) -> jni::errors::Result<Option<i64>> {
+        if surface.as_raw().is_null() {
+            return Ok(None);
+        }
+        let global = env.new_global_ref(&surface)?;
+        let wid = global.as_raw() as usize as i64;
+        // The previous surface's mpv is gone by now: `App` stops the old player before it asks for a surface.
+        *SURFACE.lock().unwrap() = Some(global);
+        Ok(Some(wid))
+    }
+
+    /// Shows the video surface under the UI and returns it as mpv's `wid`; waits for it (up to 3 s), so call it
+    /// right before launching mpv. `None` if the surface didn't come: play through OpenGL then.
+    pub fn video_surface() -> Option<i64> {
+        let wid = call(|env, a| {
+            let s = env.call_method(a, jni_str!("showVideo"), jni_sig!("()Landroid/view/Surface;"), &[])?.l()?;
+            keep_surface(env, s)
+        });
+        if wid.is_some() {
+            *RECT.lock().unwrap() = Some([0, 0, 1, 1]);
+        }
+        wid
+    }
+
+    /// Moves the video surface to `[x, y, width, height]` window pixels; cheap when it hasn't moved.
+    pub fn video_rect(rect: [i32; 4]) {
+        let mut at = RECT.lock().unwrap();
+        if at.is_none_or(|r| r == rect) {
+            return;
+        }
+        *at = Some(rect);
+        drop(at);
+        let [x, y, w, h] = rect;
+        call(|env, a| env.call_method(a, jni_str!("videoRect"), jni_sig!("(IIII)V"), &[JValue::Int(x), JValue::Int(y), JValue::Int(w), JValue::Int(h)]).map(drop));
+    }
+
+    /// Takes the video surface away once nothing plays into it; cheap when it is already hidden.
+    pub fn hide_video() {
+        if RECT.lock().unwrap().take().is_none() {
+            return;
+        }
+        call(|env, a| env.call_method(a, jni_str!("hideVideo"), jni_sig!("()V"), &[]).map(drop));
+        *SURFACE.lock().unwrap() = None;
+    }
+
+    /// The app left the screen and its video surface goes: mpv lets go of it first (on Java's UI thread, which waits).
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_io_github_stremflix_tv_TvActivity_onVideoGone<'l>(_env: EnvUnowned<'l>, _this: JObject<'l>) {
+        crate::player::surface_gone();
+    }
+
+    /// The app is back on screen with a new video surface: hand it to the playing mpv.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_io_github_stremflix_tv_TvActivity_onVideoBack<'l>(mut env: EnvUnowned<'l>, this: JObject<'l>) {
+        let wid = env
+            .with_env(|env| -> jni::errors::Result<Option<i64>> {
+                let s = env.call_method(&this, jni_str!("currentVideo"), jni_sig!("()Landroid/view/Surface;"), &[])?.l()?;
+                keep_surface(env, s)
+            })
+            .resolve::<LogErrorAndDefault>();
+        if let Some(wid) = wid {
+            crate::player::surface_back(wid);
+        }
     }
 
     #[unsafe(no_mangle)]

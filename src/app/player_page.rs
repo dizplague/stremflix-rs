@@ -280,7 +280,12 @@ impl App {
         let mut find_tvs = false;
         let (mut search_req, mut sub_act): (bool, Option<(bool, SubFound)>) = (false, None);
         let mut style = self.sub_style;
-        ui.painter().rect_filled(rect, 0, Color32::BLACK);
+        // On its own Android surface the video shows through a transparent hole under the controls (see `video.rs`).
+        let hole = (tv.is_none() && p.player.embedded()).then(|| surface_rect(rect, p.player.state.video, p.fill)).flatten();
+        let black = hole.map_or_else(|| vec![rect], |h| bars(rect, h).into_iter().filter(|b| b.is_positive()).collect());
+        for b in black {
+            ui.painter().rect_filled(b, 0, Color32::BLACK);
+        }
 
         let [vw, vh] = p.player.state.video;
         if let (None, Some(gl), Some(v)) = (tv, &self.gl, &mut self.video) {
@@ -301,6 +306,11 @@ impl App {
             text(52.0, note, egui::FontId::proportional(15.0), Color32::from_gray(170));
         } else if st.buffering || vw == 0 {
             egui::Spinner::new().size(56.0).color(accent(ui.ctx())).paint_at(ui, egui::Rect::from_center_size(rect.center(), vec2(56.0, 56.0)));
+        }
+
+        // mpv can't draw subtitles on its Android surface: the UI draws its text, over the video and under the controls.
+        if hole.is_some() && !st.sub_text.is_empty() && !p.player.subs_hidden() {
+            sub_overlay(ui, rect, &st.sub_text, &self.sub_style);
         }
 
         // Click toggles pause, double-click fullscreen; registered first so controls on top win.
@@ -884,7 +894,10 @@ impl App {
                                 });
                                 menu_heading(ui, tr("Advanced"));
                                 if switch_row(ui, tr("Hardware decoding"), &mut self.hwdec).changed() {
-                                    cmd(&["set", "hwdec", hwdec_value(self.hwdec)]);
+                                    // On its own surface only the hardware decoder can draw: the switch counts from the next video.
+                                    if !p.player.embedded() {
+                                        cmd(&["set", "hwdec", hwdec_value(self.hwdec)]);
+                                    }
                                     if let Err(e) = settings::HWDEC.set(&self.db, &self.hwdec) {
                                         report(&mut self.error, format!("saving hwdec: {e:#}"));
                                     }
@@ -1149,4 +1162,29 @@ impl App {
             self.play_next(&ctx);
         }
     }
+}
+
+/// Draws subtitle `text` the way mpv would have: at `style.pos` percent down `rect`, in its color and size, outlined
+/// or on a dark box.
+fn sub_overlay(ui: &egui::Ui, rect: egui::Rect, text: &str, style: &stremflix_rs::player::SubStyle) {
+    use stremflix_rs::player::{SUB_COLORS, SUB_OUTLINES};
+    let s = style.clamped();
+    let color = Color32::from_hex(SUB_COLORS[s.color].1).unwrap_or(Color32::WHITE);
+    let outline = Color32::from_hex(SUB_OUTLINES[s.outline].1).unwrap_or(Color32::BLACK);
+    // mpv's default subtitle size is 55 px of a 720-line canvas.
+    let size = (rect.height() * 55.0 / 720.0 * s.scale as f32).clamp(12.0, 96.0);
+    let font = egui::FontId::proportional(size);
+    let galley = ui.painter().layout(text.to_string(), font, color, rect.width() * 0.9);
+    let bottom = rect.top() + rect.height() * (s.pos as f32 / 100.0).clamp(0.1, 1.0) - size * 0.6;
+    let pos = pos2(rect.center().x - galley.size().x / 2.0, bottom - galley.size().y);
+    let paint = ui.painter();
+    if s.background {
+        paint.rect_filled(egui::Rect::from_min_size(pos, galley.size()).expand2(vec2(size * 0.3, size * 0.1)), 4, Color32::from_black_alpha(153));
+    } else {
+        let w = (size / 18.0).max(1.5);
+        for (dx, dy) in [(-w, 0.0), (w, 0.0), (0.0, -w), (0.0, w), (-w, -w), (w, w), (-w, w), (w, -w)] {
+            paint.galley_with_override_text_color(pos + vec2(dx, dy), galley.clone(), outline);
+        }
+    }
+    paint.galley(pos, galley, color);
 }

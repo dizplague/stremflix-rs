@@ -1337,7 +1337,17 @@ impl App {
                     self.remember_episode_stream(o);
                 }
                 let (alang, slang) = (lang(&settings::ALANG), lang(&settings::SLANG));
-                let launch = player::Launch { title: &title, start, subtitles: &subs, langs: [&alang, &slang], subs_off, smart_subs, headers: &headers, demuxer, hwdec: self.hwdec, speed: self.default_speed, volume: self.volume, sub_style: self.sub_style, tuning: &self.tuning };
+                // On a TV the hardware decoder writes straight to a surface under the UI: OpenGL can't keep up there.
+                // One mpv at a time may hold that surface, so the one playing lets go first.
+                let surface = if cfg!(target_os = "android") && self.hwdec {
+                    if let Some(old) = &mut self.player {
+                        old.player.stop();
+                    }
+                    tv::video_surface()
+                } else {
+                    None
+                };
+                let launch = player::Launch { title: &title, start, subtitles: &subs, langs: [&alang, &slang], subs_off, smart_subs, headers: &headers, demuxer, hwdec: self.hwdec, speed: self.default_speed, volume: self.volume, sub_style: self.sub_style, tuning: &self.tuning, surface };
                 match Player::launch(&url, &launch, gl_proc, wake) {
                     Ok(player) => {
                         // It goes to the TV once it is open: no sound from here until then.
@@ -1370,6 +1380,10 @@ impl App {
                     }
                     Err(e) => {
                         report(&mut self.error, e);
+                        // Its mpv was stopped to free the video surface; nothing of it is left to show.
+                        if surface.is_some() {
+                            self.player = None;
+                        }
                         self.show_main_for_player(ctx);
                         self.end_handover();
                         self.release_torrents(None);
@@ -1699,6 +1713,10 @@ impl App {
         if self.player.is_none() && let (Some(v), Some(gl)) = (&mut self.video, &self.gl) {
             v.release(gl);
         }
+        // Its mpv is gone with it, so the Android video surface can go too.
+        if self.player.is_none() {
+            tv::hide_video();
+        }
 
         // Not a key repeat: holding Escape to leave the player must not also close the page under it. An open dropdown takes Escape for itself.
         let esc = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Escape, pressed: true, repeat: false, .. });
@@ -1874,6 +1892,10 @@ fn main() -> eframe::Result {
     let mut vp = egui::ViewportBuilder::default().with_inner_size(app.window.size).with_min_inner_size(MIN_WINDOW).with_maximized(app.window.maximized);
     if let Some(p) = app.window.pos {
         vp = vp.with_position(p);
+    }
+    // A GL surface with alpha, so a video on its own surface shows through the UI (`Shell::clear_color`).
+    if cfg!(target_os = "android") {
+        vp = vp.with_transparent(true);
     }
     let opts = eframe::NativeOptions {
         viewport: vp

@@ -86,6 +86,7 @@ mpv_api! {
     fn mpv_initialize(h: *mut c_void) -> c_int;
     fn mpv_set_option_string(h: *mut c_void, name: *const c_char, data: *const c_char) -> c_int;
     fn mpv_command_async(h: *mut c_void, reply: u64, args: *const *const c_char) -> c_int;
+    fn mpv_set_property_string(h: *mut c_void, name: *const c_char, data: *const c_char) -> c_int;
     fn mpv_observe_property(h: *mut c_void, reply: u64, name: *const c_char, format: c_int) -> c_int;
     fn mpv_set_wakeup_callback(h: *mut c_void, cb: Option<extern "C" fn(*mut c_void)>, data: *mut c_void);
     fn mpv_wait_event(h: *mut c_void, timeout: f64) -> *mut MpvEvent;
@@ -178,6 +179,41 @@ pub fn pause_active() {
     }
 }
 
+/// Whether the [`ACTIVE`] mpv plays onto an Android surface.
+static EMBEDDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The Android video surface is going away (the app left the screen): the playing mpv stops using it before this
+/// returns, as Android requires. Called on Java's UI thread.
+pub fn surface_gone() {
+    let mpv = ACTIVE.lock().unwrap();
+    if *mpv == 0 || !EMBEDDED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let h = *mpv as *mut c_void;
+    // Synchronous, unlike commands: the video output and its decoder are gone when it returns.
+    for (k, v) in [("vid", "no"), ("wid", "0")] {
+        let rc = unsafe { mpv_set_property_string(h, cstr(k).as_ptr(), cstr(v).as_ptr()) };
+        if rc < 0 {
+            crate::elog!("mpv {k}={v}: {}", err_text(rc));
+        }
+    }
+}
+
+/// The app is back with a new Android surface (`wid`): the playing mpv draws into it again.
+pub fn surface_back(wid: i64) {
+    let mpv = ACTIVE.lock().unwrap();
+    if *mpv == 0 || !EMBEDDED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let h = *mpv as *mut c_void;
+    for (k, v) in [("wid", wid.to_string()), ("vid", "auto".into())] {
+        let rc = unsafe { mpv_set_property_string(h, cstr(k).as_ptr(), cstr(&v).as_ptr()) };
+        if rc < 0 {
+            crate::elog!("mpv {k}={v}: {}", err_text(rc));
+        }
+    }
+}
+
 /// Only reached through a `Player`, which `launch` creates after `load_mpv` succeeded.
 fn api() -> &'static Mpv {
     MPV.get().and_then(|r| r.as_ref().ok()).expect("libmpv loaded before use")
@@ -196,7 +232,7 @@ const FORMAT_INT64: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
 
 /// Observed properties, in `reply_userdata` order.
-const PROPS: [(&str, c_int); 22] = [
+const PROPS: [(&str, c_int); 23] = [
     ("time-pos", FORMAT_DOUBLE),
     ("duration", FORMAT_DOUBLE),
     ("pause", FORMAT_FLAG),
@@ -219,6 +255,8 @@ const PROPS: [(&str, c_int); 22] = [
     ("eof-reached", FORMAT_FLAG),
     ("file-format", FORMAT_STRING),
     ("audio-device-list", FORMAT_STRING),
+    // Drawn by the UI when mpv puts the picture straight on an Android surface, where it can't draw subtitles itself.
+    ("sub-text", FORMAT_STRING),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -267,6 +305,8 @@ pub struct State {
     pub audio_devices: Vec<(String, String)>,
     /// Set when the file failed to open/play.
     pub error: Option<String>,
+    /// The subtitle on screen now, as plain text; empty between lines.
+    pub sub_text: String,
 }
 
 /// A command whose outcome the viewer is told; mpv's replies to the others are ignored.
@@ -319,6 +359,41 @@ pub fn hwdec_value(on: bool) -> &'static str {
     // Android: straight into a GL texture where the driver can, else copied (TV chips are too slow to decode in software).
     let gpu = if cfg!(target_os = "android") { "mediacodec,mediacodec-copy" } else { "nvdec,vaapi,videotoolbox,d3d11va" };
     if on { gpu } else { "no" }
+}
+
+/// How mpv draws the picture. With an Android `surface` (its JNI handle) the TV's decoder writes frames straight into
+/// it and the display shows them (`mediacodec_embed`): no copy and no OpenGL pass, the only way a TV chip keeps up
+/// with 1080p and up once the UI is drawn too. mpv can draw neither subtitles nor its OSD there, so the UI draws
+/// [`State::sub_text`]. Otherwise mpv renders through OpenGL into the app's framebuffer.
+fn output_options(surface: Option<i64>, hwdec: bool) -> Vec<(String, String)> {
+    let pairs: Vec<(&str, String)> = match surface {
+        Some(wid) => vec![("vo", "mediacodec_embed".into()), ("hwdec", "mediacodec".into()), ("wid", wid.to_string())],
+        None => vec![("vo", "libmpv".into()), ("hwdec", hwdec_value(hwdec).into())],
+    };
+    pairs.into_iter().map(|(k, v)| (k.into(), v)).collect()
+}
+
+/// mpv's `sub-text` as the UI shows it: ASS override tags (`{...}`) dropped, `\N` as line breaks, at most
+/// four lines of 200 characters (an addon's subtitle file is untrusted text).
+pub fn sub_text(raw: &str) -> String {
+    let mut out = String::new();
+    let mut tag = false;
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' => tag = true,
+            '}' if tag => tag = false,
+            _ if tag => {}
+            '\\' if matches!(chars.peek(), Some('N' | 'n')) => {
+                chars.next();
+                out.push('\n');
+            }
+            '\r' => {}
+            c if c.is_control() && c != '\n' => {}
+            c => out.push(c),
+        }
+    }
+    out.lines().map(str::trim).filter(|l| !l.is_empty()).take(4).map(|l| l.chars().take(200).collect::<String>()).collect::<Vec<_>>().join("\n")
 }
 
 /// Preset text colors: label and mpv `sub-color` value.
@@ -417,6 +492,7 @@ fn selected<'a>(tracks: &'a [Track], kind: &str) -> Option<&'a Track> {
 
 pub struct Player {
     mpv: *mut c_void,
+    /// mpv's OpenGL render context; null when it plays straight onto an Android surface ([`Launch::surface`]).
     render: *mut c_void,
     /// Repaint callback handed to mpv; freed after the render context.
     wake: *mut Box<dyn Fn() + Send + Sync>,
@@ -1017,6 +1093,9 @@ pub struct Launch<'a> {
     pub volume: f64,
     pub sub_style: SubStyle,
     pub tuning: &'a Tuning,
+    /// An Android `Surface` (`tv::video_surface`) for the TV's decoder to write frames into directly, shown by the
+    /// display hardware under the UI. `None` renders through OpenGL into the app's framebuffer.
+    pub surface: Option<i64>,
 }
 
 /// What a TV box needs: cheap scaling for its small GPU, and less read-ahead for its small memory. Before the app's own options, which win.
@@ -1046,14 +1125,12 @@ impl Player {
         let _ = std::fs::remove_file(&socket);
         let mut opts: Vec<(String, String)> = tv_options();
         opts.extend([
-            ("vo", "libmpv"),
             ("input-ipc-server", &*socket.to_string_lossy()),
             ("keep-open", "yes"),
             ("idle", "yes"),
             ("ytdl", if crate::addon::is_youtube(source) { "yes" } else { "no" }),
             ("terminal", "no"),
             ("input-default-bindings", "no"),
-            ("hwdec", hwdec_value(o.hwdec)),
             ("force-media-title", o.title),
             ("start", &format!("{:.1}", o.start)),
         ]
@@ -1066,14 +1143,22 @@ impl Player {
         if o.subs_off {
             opts.push(("sid".into(), "no".into()));
         }
+        opts.extend(output_options(o.surface, o.hwdec));
         opts.extend(net_options(source, o.headers, o.demuxer));
         opts.extend(o.tuning.options());
         // Before the user's args, so `--gpu-dumb-mode=no` there still wins.
-        if gl_renderer(&p.gl_proc).is_some_and(|r| is_software_renderer(&r)) {
+        if o.surface.is_none() && gl_renderer(&p.gl_proc).is_some_and(|r| is_software_renderer(&r)) {
             opts.push(("gpu-dumb-mode".into(), "yes".into()));
         }
         opts.extend(parse_args(&std::env::var("STREMFLIX_RS_MPV_ARGS").unwrap_or_default()));
         init_mpv(mpv, &opts)?;
+        if o.surface.is_some() {
+            p.start_watching(o, source);
+            p.command(&["loadfile", source])?;
+            *ACTIVE.lock().unwrap() = mpv as usize;
+            EMBEDDED.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Ok(p);
+        }
         let mut init = GlInitParams { get_proc_address: gl_proc_address, ctx: &*p.gl_proc as *const GlProc as *mut c_void };
         let mut params = [
             RenderParam { kind: 1, data: c"opengl".as_ptr() as *mut c_void },
@@ -1085,6 +1170,22 @@ impl Player {
             bail!("mpv render context: {}", err_text(rc));
         }
         unsafe { mpv_render_context_set_update_callback(p.render, Some(on_update), p.wake as *mut c_void) };
+        p.start_watching(o, source);
+        p.command(&["loadfile", source])?;
+        *ACTIVE.lock().unwrap() = mpv as usize;
+        EMBEDDED.store(false, std::sync::atomic::Ordering::Relaxed);
+        Ok(p)
+    }
+
+    /// Whether mpv puts the picture straight on an Android surface instead of the app's framebuffer.
+    pub fn embedded(&self) -> bool {
+        self.render.is_null()
+    }
+
+    /// What `launch` does before `loadfile` whichever way the picture is drawn: observes [`PROPS`], applies the
+    /// launch's preferences and (OpenGL only) shaders.
+    fn start_watching(&self, o: &Launch, source: &str) {
+        let (p, mpv) = (self, self.mpv);
         // Also wake on events (pause, volume, tracks), not only on new frames, so a paused UI updates at once.
         unsafe { mpv_set_wakeup_callback(mpv, Some(on_update), p.wake as *mut c_void) };
         for (i, (name, fmt)) in PROPS.iter().enumerate() {
@@ -1097,7 +1198,7 @@ impl Player {
             }
         }
         // `change-list`, not `glsl-shaders`: that splits its value at `:` or `;`, which a path may hold.
-        for f in &o.tuning.shaders {
+        for f in o.tuning.shaders.iter().filter(|_| o.surface.is_none()) {
             // mpv itself takes a file that has since been moved or deleted, without a word.
             if let Err(e) = shader_path(f).map_err(anyhow::Error::msg).and_then(|f| p.command(&["change-list", "glsl-shaders", "append", &f])) {
                 crate::elog!("mpv shader {f}: {e:#}");
@@ -1106,9 +1207,6 @@ impl Player {
         if crate::addon::is_youtube(source) {
             unsafe { mpv_request_log_messages(mpv, c"error".as_ptr()) };
         }
-        p.command(&["loadfile", source])?;
-        *ACTIVE.lock().unwrap() = mpv as usize;
-        Ok(p)
     }
 
     /// Runs an mpv command without blocking the UI thread. Picking subtitles (`set sid`) is remembered, so a reload honors it.
@@ -1331,6 +1429,7 @@ impl Player {
                         crate::elog!("mpv audio-device: {e:#}");
                     }
                 }
+                22 => s.sub_text = sub_text(&CStr::from_ptr(*(p.data as *const *const c_char)).to_string_lossy()),
                 _ => {}
             }
         }
@@ -1344,6 +1443,9 @@ impl Player {
     /// Renders the current frame into GL framebuffer `fbo` (`size` pixels) when mpv has a new
     /// one, or always when `force` is set (e.g. after a resize). Returns whether it rendered.
     pub fn render(&mut self, fbo: u32, size: [usize; 2], force: bool) -> bool {
+        if self.embedded() {
+            return false;
+        }
         let fresh = unsafe { mpv_render_context_update(self.render) } & 1 != 0;
         if !(fresh || force) || size[0] == 0 || size[1] == 0 {
             return false;
@@ -1389,6 +1491,35 @@ impl Drop for Player {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn output_goes_to_the_surface_when_there_is_one() {
+        use super::output_options;
+        let get = |o: &[(String, String)], k: &str| o.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let embed = output_options(Some(0x7fe4_1234), true);
+        assert_eq!(get(&embed, "vo").as_deref(), Some("mediacodec_embed"));
+        assert_eq!(get(&embed, "hwdec").as_deref(), Some("mediacodec"));
+        assert_eq!(get(&embed, "wid").as_deref(), Some("2145653300"));
+        // The hardware decoder is the only one that can draw there, whatever the setting says.
+        assert_eq!(get(&output_options(Some(1), false), "hwdec").as_deref(), Some("mediacodec"));
+        let gl = output_options(None, false);
+        assert_eq!(get(&gl, "vo").as_deref(), Some("libmpv"));
+        assert_eq!(get(&gl, "hwdec").as_deref(), Some("no"));
+        assert_eq!(get(&gl, "wid"), None);
+    }
+
+    #[test]
+    fn sub_text_is_plain_and_short() {
+        use super::sub_text;
+        assert_eq!(sub_text(""), "");
+        assert_eq!(sub_text("Hello\\Nworld"), "Hello\nworld");
+        assert_eq!(sub_text("{\\an8}{\\i1}Top{\\i0} line"), "Top line");
+        assert_eq!(sub_text("  a \r\n\n  b\u{7}  "), "a\nb");
+        assert_eq!(sub_text("1\n2\n3\n4\n5"), "1\n2\n3\n4");
+        assert_eq!(sub_text(&"x".repeat(500)).len(), 200);
+        // An unclosed tag hides the rest rather than showing markup.
+        assert_eq!(sub_text("ok {\\b1 never closed"), "ok");
+    }
+
     #[test]
     fn ytdl_error_keeps_the_reason() {
         use super::ytdl_error;
